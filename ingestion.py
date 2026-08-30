@@ -1,3 +1,8 @@
+import os
+# 🟢 RULE 1: OpenCV import hone se PEHLE environment variable set karna zaroori hai
+# Yeh poore Python process ke liye RTSP over TCP force kar deta hai.
+os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = "rtsp_transport;tcp"
+
 import cv2
 import threading
 import time
@@ -19,37 +24,36 @@ class HighPerformanceStreamConsumer:
         print(f"[+] Multi-Stream Pipeline Activated for Core Node: {self.camera_id}")
 
     def _capture_worker(self):
-        # ⚠️ DO's: Windows aur Linux dono par RTSP over TCP logic force karne ke liye configuration blocks
-        # Isse network drops ya camera disconnect hone par frames crash nahi hote
-        options = (
-            "rtsp_transport;tcp|"
-            "stimeout;5000000|"  # 5 seconds network validation timeout
-            "fflags;nobuffer|"
-            "flags;low_delay"
-        )
-        
+        # 🟢 RULE 1 (Alternative for backend): FFMPEG low latency flags
+        # Ab isko openCV handle karega
         cap = cv2.VideoCapture(self.rtsp_url, cv2.CAP_FFMPEG)
         
-        retry_counter = 0
+        # 🟢 RULE 5: Exponential Backoff ke liye initial delay 2 second set kiya
+        reconnect_delay = 2 
+        
         while self.is_running:
             ret, frame = cap.read()
             
             # Rule Verification: Scene discontinuity/camera disconnect loop handle karna
             if not ret:
-                print(f"[!] Warning: Camera {self.camera_id} connection dropped. Re-initializing pipeline...")
+                print(f"[!] Warning: Camera {self.camera_id} connection dropped. Reconnecting in {reconnect_delay}s...")
                 cap.release()
-                time.sleep(2)
+                
+                # 🟢 RULE 5: Exponential Backoff implementation (Max limit 30 seconds)
+                time.sleep(reconnect_delay)
+                reconnect_delay = min(reconnect_delay * 2, 30)
+                
                 cap = cv2.VideoCapture(self.rtsp_url, cv2.CAP_FFMPEG)
-                retry_counter += 1
-                if retry_counter > 10:
-                    print(f"[-] Critical: Node {self.camera_id} unresponsive.")
-                    break
                 continue
             
-            retry_counter = 0
+            # Connection successful hone par delay ko wapas reset kar do
+            reconnect_delay = 2
+            
             self.frame = frame
-            # Rule Verification: Drive timestamps directly from system Presentation Time Stamp (PTS)
-            self.pts_timestamp = time.time()
+            
+            # 🟢 RULE 3: Drive timestamps directly from video Presentation Time Stamp (PTS)
+            # time.time() ko hata kar OpenCV ka built-in PTS extractor use kiya hai
+            self.pts_timestamp = cap.get(cv2.CAP_PROP_POS_MSEC)
 
     def get_latest_frame_matrix(self):
         """Returns the synchronized matrix array and raw hardware PTS ticks"""

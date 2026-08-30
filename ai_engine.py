@@ -1,6 +1,5 @@
 import cv2
 import re
-import random
 from ultralytics import YOLO
 import easyocr
 
@@ -10,8 +9,9 @@ class KawachAIEngine:
         # 🟢 Real YOLOv8 Weights Loading Engine (Nano Architecture for High-FPS Execution)
         self.vehicle_model = YOLO("yolov8n.pt") 
         
-        # 🟢 Real EasyOCR Engine for English alphanumeric localization matrices
-        self.ocr_reader = easyocr.Reader(['en'], gpu=False)
+        # 🟢 PRODUCTION CHECK: GPU available hai toh use karo, nahi toh CPU (Live stream ke liye True hona sahi hai)
+        # Agar aapke server par GPU hai, toh isko True rakhein taaki frame delay na ho
+        self.ocr_reader = easyocr.Reader(['en'], gpu=True) 
         print("[+] Production Neural Weights and Language Models Sync Complete.")
 
     def process_video_frame(self, frame_matrix):
@@ -19,9 +19,12 @@ class KawachAIEngine:
         if frame_matrix is None or isinstance(frame_matrix, str):
             return None, []
 
-        # Running standard object classification maps over extracted arrays
-        # Classes: 2: Car, 3: Motorcycle, 5: Bus, 7: Truck in standard dataset
-        results = self.vehicle_model(frame_matrix, classes=[2, 3, 5, 7], verbose=False)
+        # 🟢 RULE COMPLIANCE: Uniform grid handle karne ke liye frame ka resolution check karna
+        h_img, w_img, _ = frame_matrix.shape
+        
+        # YOLO Inference with explicit sizing for performance stability across mixed resolutions
+        # imgsz=640 karne se saare alag-alag cameras ka load uniform (ek jaisa) ho jata hai
+        results = self.vehicle_model(frame_matrix, classes=[2, 3, 5, 7], imgsz=640, verbose=False)
         detected_entities = []
         
         for result in results:
@@ -30,7 +33,7 @@ class KawachAIEngine:
                 x1, y1, x2, y2 = map(int, box.xyxy[0])
                 confidence = float(box.conf[0])
                 
-                h_img, w_img, _ = frame_matrix.shape
+                # Bounding box coordinates boundary correction
                 x1, y1 = max(0, x1), max(0, y1)
                 x2, y2 = min(w_img, x2), min(h_img, y2)
                 
@@ -39,11 +42,12 @@ class KawachAIEngine:
                 
                 if cropped_vehicle.size > 0:
                     h, w, _ = cropped_vehicle.shape
-                    if h > 30 and w > 30:
-                        # Optimization rule compliance: Scanning lower section where plates exist
-                        plate_area_crop = cropped_vehicle[int(h*0.55):h, 0:w]
+                    # Thoda resolution threshold badhaya taaki bohot choti/dhundli gaadiyon par OCR fast chale
+                    if h > 50 and w > 50:
+                        # Scanning lower section where plates exist
+                        plate_area_crop = cropped_vehicle[int(h*0.50):h, 0:w]
                         
-                        # Real Optical Character Recognition string extraction pipelines execution
+                        # Real Optical Character Recognition string extraction
                         ocr_result = self.ocr_reader.readtext(plate_area_crop)
                         
                         detected_plate_text = ""

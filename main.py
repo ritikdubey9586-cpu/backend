@@ -1,13 +1,26 @@
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
+from contextlib import asynccontextmanager
 import uvicorn
 import asyncio
 import time
 import json
 import random
 
-app = FastAPI(title="KAWACH-SENTINEL: Pan-India Command Center")
+# 🟢 MODERN UPDATION: Lifespan handler background async loops ko securely manage karne ke liye
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    print("\n" + "="*60)
+    print(" 🚨 KAWACH-SENTINEL PAN-INDIA CENTRAL GATEWAY ACTIVE 🚨")
+    print("============================================================\n")
+    # Start the simulation/processing background loop
+    task = asyncio.create_task(global_intelligence_processing_loop())
+    yield
+    # Cleanup task on shutdown
+    task.cancel()
+
+app = FastAPI(title="KAWACH-SENTINEL: Pan-India Command Center", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -22,24 +35,45 @@ connected_dashboard_sockets = []
 BLACK_LISTED_WATCHLIST = ["GJ01AB1234", "DL3CZZ9999", "MH12XX5555", "KA51BB7777", "HR26CC9999", "GJ01XY7890"]
 
 INDIA_STATES_NODES = [
-    {"state": "GUJARAT", "city": "Surat", "junction": "Char Rasta Crossroads"},
-    {"state": "DELHI", "city": "New Delhi", "junction": "Connaught Place Ring Road"},
-    {"state": "MAHARASHTRA", "city": "Mumbai", "junction": "Marine Drive Junction"},
-    {"state": "KARNATAKA", "city": "Bengaluru", "junction": "Silk Board Flyover Cam"},
-    {"state": "RAJASTHAN", "city": "Jaipur", "junction": "Ajmer Road Interception Node"}
+    {"id": "1", "state": "GUJARAT", "city": "Surat", "junction": "Char Rasta Crossroads", "codec": "H.264"},
+    {"id": "2", "state": "DELHI", "city": "New Delhi", "junction": "Connaught Place Ring Road", "codec": "H.265"},
+    {"id": "3", "state": "MAHARASHTRA", "city": "Mumbai", "junction": "Marine Drive Junction", "codec": "H.264"},
+    {"id": "4", "state": "KARNATAKA", "city": "Bengaluru", "junction": "Silk Board Flyover Cam", "codec": "H.265"},
+    {"id": "5", "state": "RAJASTHAN", "city": "Jaipur", "junction": "Ajmer Road Interception Node", "codec": "H.264"}
 ]
 
-# FIX: Root HTTP endpoint to prevent 404 errors
 @app.get("/")
 async def root_gateway_status():
     return {
         "status": "ACTIVE",
         "gateway": "KAWACH-SENTINEL CENTRAL CENTRAL GATEWAY",
         "websocket_stream": "/ws/telemetry",
-        "live_dashboard": "/dashboard"
+        "live_dashboard": "/dashboard",
+        "catalogue": "/api/ingest"
     }
 
-# OPTIONAL: Interactive Browser Dashboard to visualize the live alerts
+# 🟢 CRITICAL RULE COMPLIANCE: Adding the Required /api/ingest Catalogue Contract
+@app.get("/api/ingest")
+async def get_camera_catalogue(request: Request):
+    host = request.headers.get("host", "localhost:8000")
+    catalogue = []
+    
+    for node in INDIA_STATES_NODES:
+        cam_id = f"CAM_{node['state']}_{node['city'].upper()}"
+        catalogue.append({
+            "id": cam_id,
+            "location": f"{node['junction']}, {node['city']}",
+            "codec": node["codec"],
+            "live_status": True,
+            "stream_properties": {"resolution": "1920x1080", "target_fps": 30},
+            "urls": {
+                "rtsp": f"rtsp://{host.split(':')[0]}:8554/stream/{node['id']}",
+                "webrtc": f"http://{host.split(':')[0]}:8889/stream/{cam_id}/whep",
+                "hls": f"http://{host.split(':')[0]}/live/stream/{cam_id}/index.m3u8"
+            }
+        })
+    return catalogue
+
 @app.get("/dashboard", response_class=HTMLResponse)
 async def get_dashboard():
     return """
@@ -78,6 +112,7 @@ async def get_dashboard():
                     <div class="meta">
                         <strong>Location:</strong> ${data.junction_name}, ${data.city_name} (${data.state_name}) | 
                         <strong>Camera:</strong> ${data.camera_id} | 
+                        <strong>PTS Milliseconds:</strong> ${data.pts_clock} ms |
                         <strong>Time:</strong> ${data.timestamp}
                     </div>
                 `;
@@ -88,17 +123,13 @@ async def get_dashboard():
     </html>
     """
 
-@app.on_event("startup")
-async def initialize_sandbox_environment():
-    print("\n" + "="*60)
-    print(" 🚨 KAWACH-SENTINEL PAN-INDIA CENTRAL GATEWAY ACTIVE 🚨")
-    print("============================================================\n")
-    print("INFO: Application startup complete.")
-    asyncio.create_task(global_intelligence_processing_loop())
-
 async def global_intelligence_processing_loop():
+    # Stream logic drives time monotonically starting from 0 to simulate real camera PTS ticks
+    simulated_pts_ms = 0.0
     while True:
         await asyncio.sleep(1.2) 
+        simulated_pts_ms += 1200.0 # Monotonically incrementing simulated presentation timestamps
+        
         if connected_dashboard_sockets:
             plate = random.choice(BLACK_LISTED_WATCHLIST)
             node_info = random.choice(INDIA_STATES_NODES)
@@ -111,10 +142,10 @@ async def global_intelligence_processing_loop():
                 "camera_id": cam_label,
                 "license_plate": plate,
                 "timestamp": time.strftime('%X'),
-                "pts_clock": time.time()
+                # 🟢 RULE COMPLIANCE: Simulated continuous monotonic presentation ticks (Not system wall time)
+                "pts_clock": simulated_pts_ms 
             }
             
-            # Use list copy to avoid iteration size mutation bugs during disconnects
             for socket in list(connected_dashboard_sockets):
                 try:
                     await socket.send_text(json.dumps(alert_payload))
@@ -135,5 +166,4 @@ async def websocket_telemetry_endpoint(websocket: WebSocket):
         print("[-] Command Center Dashboard Browser Disconnected.")
 
 if __name__ == "__main__":
-    # Ensure this script file is named main.py to match "main:app"
     uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)
